@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skydive 背后的技术猜想 · 全双工推理动画回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f0e8;color:#172f35;font:16px/1.55 'PingFang SC','Microsoft Yahei',sans-serif}
+main{max-width:1060px;margin:auto;padding:22px 22px 36px}header,nav,.tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1{font-size:clamp(21px,3vw,29px);margin:0}
+nav{gap:5px}nav a{padding:7px 10px} @media(max-width:640px){nav span{display:block;font-size:12px}}nav a,button{border:1px solid #c6d1ce;padding:7px 13px;text-decoration:none;background:#fffef9;color:inherit;font:inherit;font-size:15px;cursor:pointer;border-radius:8px}a{color:var(--accent);text-underline-offset:4px}
+[aria-current=true]{background:var(--accent);border-color:var(--accent);color:#fff}p{margin:12px 0;color:#40575e}
+video{display:block;margin:auto;width:100%;aspect-ratio:16/9;max-height:65vh;border-radius:12px;background:#fbf8ef;object-fit:contain}
+#steps{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0}button:hover,nav a:hover{outline:2px solid var(--accent)}.tools{border-top:1px solid #c4ceca;padding-top:10px;font-size:14px;color:#40575e}.tools span{display:flex;gap:16px}button{flex-grow:1;padding:7px 8px}
+@media(max-width:640px){nav{display:grid;grid-template-columns:repeat(5,1fr);width:100%}nav a{padding:7px 0;text-align:center;font-size:clamp(12px,3.6vw,14px)}main{padding:14px 10px}button{font-size:14px}p{font-size:15px}}
+.play{display:flex;gap:10px;align-items:center;margin-top:9px}.play button{flex:none;min-width:58px;padding:5px 10px}.play input{flex:1;min-width:40px;accent-color:var(--accent)}output{font:14px Menlo,monospace}#movie{cursor:pointer}#toggle{background:var(--accent);color:white}
+</style>
+<main>
+<header><h1>视觉和音频怎样进入 KV Cache？</h1><nav><a href="#ch2">第二章 <span>文本</span></a><a href="#ch3">第三章 <span>音画</span></a><a href="#ch4">第四章 <span>缓存</span></a><a href="#ch5">第五章 <span>实验</span></a><a href="#ch6">第六章 <span>并行</span></a></nav></header>
+<p id="explain"></p>
+<video id="movie" playsinline muted preload="auto"></video>
+<div class="play"><button id="toggle">播放</button><input id="scrub" type="range" aria-label="播放位置" min="0" max="35" step=".05" value="0"><output id="clock"></output><button id="expand">全屏</button></div>
+<div id="steps"></div>
+<div class="tools"><div>点步骤可暂停定位，按空格继续播放。左右方向键逐步切换。</div><span><a id="mp4">MP4</a><a id="gif">GIF</a><a id="png">高清静帧</a></span></div>
+</main>
+<script>
+const $=x=>document.getElementById(x),v=$('movie');
+const chapters=[
+{file:'2-1-decode',info:'先读问题，选出「橙」。再把「橙」送回模型，预测「色」。这里假设每个字各占一个 Token。',steps:[[0,3,'读问题'],[4,5,'选出「橙」'],[8,9.5,'读回「橙」'],[10.6,11.5,'选出「色」'],[12,15.5,'继续生成']]},
+{file:'3-2-visual',info:'先看 64 个查询如何读取整张图片，再看声音怎样每 5 行取一次平均。亮度、频谱和数值只作示意。',steps:[[0,0.5,'一张图'],[1,3.3,'14 × 14 分块'],[3.4,7.2,'视觉编码'],[8,10.9,'查询 5'],[11.4,13.7,'查询 27'],[14,15.39,'查询 52'],[15.4,17.9,'64 个视觉 Token'],[19,21.4,'一秒声音'],[21.5,24.6,'Whisper'],[24.7,27.5,'逐行投影'],[28,31.3,'5 行取平均'],[32,37.6,'10 个音频 Token'],[39,44.5,'合计 77 个位置']]},
+{file:'4-2-kv',info:'MiniCPM-o 4.5 教学算例，从 1,000 个历史位置开始。观察采样前后，右侧的缓存长度何时才会增加。',steps:[
+[0,1,'保留历史'],[3,4.25,'段首'],[4.5,5.85,'图像开始'],[6,10.1,'视觉写入'],[11,14.2,'逐层计算'],[15,17.6,'图像结束'],[18,22.5,'音频写入'],[23,25.7,'预测'],[27,30,'采样'],[31,34.6,'回填']]},
+{file:'5-1-trace',info:'Apple GPU 缩小实验使用两层 Qwen3 和合成向量。动画按前向调用顺序回放，扫描线用来读图，播放时长与 GPU 耗时无关。',steps:['第一段结束','第二段开始','图像开始','视觉写入','图像结束','音频写入','标记回填'].map((x,i)=>[3*i,3*i+2.65,(i+10)+' · '+x])},
+{file:'6-1-pipeline',info:'跟着竖线看同一时刻的七项工作。数字表示片段编号。输入和输出分别放大回放，时间轴只示意先后关系与可能的重叠。',steps:[
+[0,2,'边采边算'],[3.5,5.5,'播放上一段'],[7,9.4,'并行编码'],[11.2,13,'合包排队'],[14,16.8,'读入主干'],[17,21.5,'五段重叠'],[25,27.5,'生成语音码'],[28.5,31.45,'合成波形'],[32,33.5,'切换播放'],[35,37,'继续排队'],[38.5,41.6,'下一包']]}];
+let list,index=0;
+function mark(){
+$('scrub').value=v.currentTime;
+$('clock').textContent='0:'+String(Math.floor(v.currentTime)).padStart(2,'0')+' / 0:'+$('scrub').max;
+index=Math.max(0,list.findLastIndex(s=>s[0]<=v.currentTime));[...$('steps').children].forEach((b,i)=>b.setAttribute('aria-current',i===index))}
+function jump(i){v.pause();v.currentTime=list[Math.min(list.length-1,Math.max(0,i))][1];mark()}
+function show(){
+const id=/^#ch[2-6]$/.test(location.hash)?Number(location.hash.slice(-1))-2:1,ch=chapters[id],path=''+ch.file+'.';list=ch.steps;
+document.body.style.setProperty('--accent',['#a73f22','#087565','#087565','#2957ad','#a73f22'][id]);
+document.querySelectorAll('nav a').forEach((a,i)=>a.setAttribute('aria-current',i===id));
+document.querySelector('h1').textContent=['选出「橙」之后，如何预测「色」？','一张图和一秒声音怎样变成 Token？','视觉和音频怎样进入 KV Cache？','读完声音，下一步预测变了吗？','GPU 在 Decode，谁在听、谁在说？'][id];
+$('explain').textContent=ch.info;
+for(let ext of ['mp4','gif','png'])$(ext).href=path+ext;
+$('steps').replaceChildren(...list.map((s,i)=>{const b=document.createElement('button');b.textContent=s[2];b.onclick=()=>jump(i);return b}));
+$('scrub').max=[16,45,35,21,42][id];v.pause();v.poster=path+'png';v.src=path+'mp4';v.load();mark();
+}
+const toggle=()=>v.paused?v.play():v.pause();
+v.onclick=$('toggle').onclick=toggle;
+v.onplay=()=>$('toggle').textContent='暂停';
+v.onpause=()=>{ $('toggle').textContent=v.ended?'重播':'播放' };
+$('scrub').oninput=()=>{v.currentTime=+$('scrub').value;mark()};
+$('expand').onclick=()=>{if(v.requestFullscreen)v.requestFullscreen();else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()};
+v.onfullscreenchange=()=>{v.controls=!!document.fullscreenElement};
+v.ontimeupdate=mark;onhashchange=show;show();
+document.addEventListener('keydown',e=>{
+if(e.altKey||e.ctrlKey||e.metaKey||e.target===v||e.target.tagName==="INPUT")return;
+if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();jump(index+(e.key==='ArrowLeft'?-1:1))}
+if(e.code==='Space'&&e.target.tagName!=='A'){e.preventDefault();if(v.paused)v.play();else v.pause()}
+});
+</script></html>
